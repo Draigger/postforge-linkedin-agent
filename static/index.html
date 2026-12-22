@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PostForge</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%233a1d4d'/><path d='M6 8h20v4H6zM6 15h14v3H6zM6 21h9v3H6z' fill='%23ff8fb1'/></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;600;700&display=swap">
+<style>
+:root{--plum:#3a1d4d;--mist:#e9e4f3;--pink:#ff8fb1;--deep:#a3174b;--ink:#241530;--soft:#665676}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;color:var(--ink);background:var(--mist);font:400 1.0625rem/1.5 "Familjen Grotesk",system-ui,sans-serif;display:grid;grid-template-columns:minmax(19rem,27rem) 1fr}
+aside{background:var(--plum);color:#fff;padding:2rem clamp(1.25rem,2.5vw,2.25rem)}
+h1{font-size:2.6rem;line-height:1;letter-spacing:-.03em;margin:0 0 .4rem}
+#mode{margin:0 0 2rem;opacity:.85}
+label{display:block;font-weight:600;margin-bottom:.35rem}
+label small{font-weight:400;font-size:.95rem;opacity:.85}
+textarea{width:100%;font:inherit;border:0;border-radius:0;resize:vertical;padding:.75rem;color:var(--ink);background:#fff}
+aside textarea{margin-bottom:1.25rem}
+.check{display:flex;gap:.6rem;align-items:center;margin-bottom:1.5rem;font-weight:400}
+.check input{width:1.25rem;height:1.25rem;accent-color:var(--pink);flex:none}
+button,.btn{display:inline-block;font:600 1.05rem "Familjen Grotesk",sans-serif;padding:.75rem 1.3rem;border:0;border-radius:99px;cursor:pointer;background:#fff;color:var(--plum);text-decoration:none}
+button.main{background:var(--pink);color:var(--ink)}
+main button.main{background:var(--plum);color:#fff}
+button:disabled{opacity:.55;cursor:default}
+button:hover:not(:disabled),.btn:hover{text-decoration:underline;text-underline-offset:.2em}
+:focus-visible{outline:3px solid var(--deep);outline-offset:2px}
+aside :focus-visible{outline-color:#fff}
+main{padding:2rem clamp(1.25rem,5vw,4.5rem);max-width:54rem;width:100%}
+h2{font-size:1.5rem;letter-spacing:-.01em;margin:0 0 1rem}
+#preview{background:#fff;padding:1.75rem 1.75rem 1.25rem;max-width:35rem;position:relative}
+#who{font-weight:700;margin-bottom:1rem}
+#text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:1rem}
+#fold{display:flex;align-items:center;gap:.7rem;color:var(--deep);font-weight:600;font-size:.95rem;margin:.35rem -1.75rem;white-space:normal}
+#fold::before,#fold::after{content:"";height:3px;background:var(--pink);flex:0 0 1.2rem}
+#fold::after{flex:1}
+#text i{font-style:normal;color:#1d55a8;font-weight:600}
+#edit{min-height:24rem;max-width:35rem;padding:1.75rem;font-size:1rem}
+.row{display:flex;flex-wrap:wrap;gap:.7rem;align-items:center;margin-top:1.1rem;max-width:35rem}
+#issues{list-style:none;padding:0;margin:1rem 0 0;max-width:35rem}
+#issues li{padding:.55rem .9rem;background:#ffd9e4;margin-bottom:2px}
+#issues li.ok{background:#d5efdf}
+#error{font-weight:600;color:#ffd0de}
+#note{font-weight:600}
+[hidden]{display:none!important}
+@media(max-width:800px){body{grid-template-columns:1fr}h1{font-size:2.1rem}#mode{margin-bottom:1.25rem}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>PostForge</h1><p id="mode">Checking the AI connection</p>
+  <form id="form">
+    <label for="topic">What is the post about?</label><textarea id="topic" rows="5" required maxlength="4000" placeholder="A rough idea is enough"></textarea>
+    <label for="proof">Real results or a quote <small>(optional)</small></label><textarea id="proof" rows="3" maxlength="4000" placeholder="Only facts you can stand behind"></textarea>
+    <label class="check"><input type="checkbox" id="cta">End by inviting comments</label>
+    <button class="main" id="go">Write post</button>
+    <p id="error" role="alert" hidden></p>
+  </form>
+</aside>
+<main>
+  <h2>Your post</h2>
+  <div id="preview"><div id="who">Preview</div><div id="text">Describe an idea and the finished post appears here, with a line showing where LinkedIn hides the rest behind “see more”.</div></div>
+  <textarea id="edit" aria-label="Edit post" hidden></textarea>
+  <ul id="issues" aria-live="polite"></ul>
+  <div class="row" id="actions" hidden>
+    <button class="main" id="publish" hidden>Publish to LinkedIn</button>
+    <a class="btn" id="connect" href="/auth/login" hidden>Connect LinkedIn</a>
+    <button id="toggle">Edit</button><button id="copy">Copy post</button>
+  </div>
+  <p id="note" role="status"></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let draft=null,text="",used={},st={},sent=false,seq=0;
+async function api(url,data){
+  let r;
+  try{r=await fetch(url,data&&{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})}
+  catch{throw Error("The app is not responding. Check that it is still running.")}
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw Error(typeof j.detail==="string"?j.detail:"Please check what you entered and try again.");
+  return j;
+}
+// Approximates LinkedIn's cut: the first 3 lines or about 210 characters.
+function foldAt(t){
+  let end=t.length,pos=-1;
+  for(let i=0;i<3;i++){pos=t.indexOf("\n",pos+1);if(pos<0)break}
+  if(pos>=0)end=pos;
+  if(end>210){end=t.lastIndexOf(" ",210);if(end<1)end=210}
+  return end;
+}
+function tagged(el,t){for(const p of t.split(/(#[\p{L}\p{N}_]+)/u)){if(/^#[\p{L}\p{N}_]/u.test(p)){const i=document.createElement("i");i.textContent=p;el.append(i)}else el.append(p)}}
+function render(){
+  const box=$("text"),cut=foldAt(text);box.replaceChildren();
+  tagged(box,text.slice(0,cut));
+  if(cut<text.length){const f=document.createElement("div");f.id="fold";f.textContent="Readers tap “see more” here";box.append(f);tagged(box,text.slice(cut).replace(/^\n+/,""))}
+}
+function issues(list){
+  $("issues").replaceChildren(...(list.length?list:["No problems found by the automatic checks."]).map(t=>{const li=document.createElement("li");li.textContent=t;li.className=list.length?"":"ok";return li}));
+}
+function buttons(){$("actions").hidden=!text;$("publish").hidden=!st.account||sent;$("connect").hidden=!(st.linkedin_ready&&!st.account)}
+api("/api/status").then(s=>{st=s;$("mode").textContent=s.mode==="demo"?"Demo mode: a template post, no AI connected":`Using ${s.model} on ${s.mode}`;$("who").textContent=s.account||"Preview";
+  try{const k=JSON.parse(sessionStorage.getItem("post")||"null");if(k){({draft,text,used}=k);$("topic").value=used.topic;$("proof").value=used.proof;$("cta").checked=used.cta;render();recheck()}}catch{}
+  buttons()}).catch(fail);
+function fail(e){$("error").textContent=e.message;$("error").hidden=false}
+function keep(){try{sessionStorage.setItem("post",JSON.stringify({draft,text,used}))}catch{}}
+async function recheck(){const n=++seq;try{const r=await api("/api/check",{text,...used});if(n===seq)issues(r.issues)}catch(e){$("note").textContent=e.message}}
+function view(editing){$("edit").hidden=!editing;$("preview").hidden=editing;$("toggle").textContent=editing?"Show preview":"Edit"}
+$("form").onsubmit=async e=>{
+  e.preventDefault();$("error").hidden=true;$("note").textContent="";$("go").disabled=true;$("go").textContent="Writing…";
+  const req={topic:$("topic").value,cta:$("cta").checked,proof:$("proof").value};
+  try{const d=await api("/api/write",req);seq++;used=req;draft=d.draft_id;text=d.post;sent=false;view(false);render();issues(d.issues);buttons();keep()}
+  catch(err){fail(err)}
+  $("go").disabled=false;$("go").textContent="Write post";
+};
+let timer;
+$("edit").oninput=()=>{text=$("edit").value;render();keep();clearTimeout(timer);timer=setTimeout(recheck,400)};
+$("toggle").onclick=()=>{const editing=$("edit").hidden;$("edit").value=text;view(editing);if(editing)$("edit").focus()};
+$("copy").onclick=async()=>{try{await navigator.clipboard.writeText(text);$("note").textContent="Copied"}catch{$("edit").value=text;view(true);$("edit").select();$("note").textContent="Press Ctrl+C to copy"}};
+$("publish").onclick=async()=>{
+  if(!confirm(`Publish this post publicly as ${st.account}?`))return;
+  $("publish").disabled=true;
+  try{const r=await api("/api/publish",{draft_id:draft,text});sent=true;$("note").textContent="Published. ";if(r.url){const a=document.createElement("a");a.href=r.url;a.target="_blank";a.rel="noopener";a.textContent="View on LinkedIn";$("note").append(a)}sessionStorage.removeItem("post");buttons()}
+  catch(e){$("note").textContent=e.message}
+  $("publish").disabled=false;
+};
+</script>
+</body>
+</html>
